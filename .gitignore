@@ -1,0 +1,11 @@
+.next/
+.playwright-mcp/
+node_modules/
+coverage/
+dist/
+*.tsbuildinfo
+.env*
+!.env.example
+hallio-*.png
+npm-debug.log*
+.vercel
