@@ -1,7 +1,7 @@
 "use client";
 
 import { OrganizationSwitcher, UserButton, useAuth, useOrganization, useUser } from "@clerk/nextjs";
-import { useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { api } from "../../convex/_generated/api";
@@ -41,10 +41,12 @@ const timeOptions = Array.from({ length: 48 }, (_, index) => minutesToTimeValue(
 
 export function ConvexHallioApp() {
   const { orgId, orgRole } = useAuth();
+  const { isAuthenticated: convexAuthenticated } = useConvexAuth();
   const { user } = useUser();
   const syncMe = useMutation(api.workspace.syncMe);
   const hasSchoolOrg = Boolean(orgId && orgRole);
-  const dashboard = useQuery(api.workspace.dashboard, hasSchoolOrg ? {} : "skip");
+  const canUseWorkspace = hasSchoolOrg && convexAuthenticated;
+  const dashboard = useQuery(api.workspace.dashboard, canUseWorkspace ? {} : "skip");
   const issuePass = useMutation(api.workspace.issuePass);
   const checkOut = useMutation(api.workspace.checkOut);
   const checkIn = useMutation(api.workspace.checkIn);
@@ -58,12 +60,12 @@ export function ConvexHallioApp() {
   const [issued, setIssued] = useState<{ code: string; pass: Dashboard["passes"][number] }>();
 
   useEffect(() => {
-    if (!hasSchoolOrg || !user) return;
+    if (!canUseWorkspace || !user) return;
     void syncMe({
       displayName: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? "Hallio user",
       email: user.primaryEmailAddress?.emailAddress ?? `${user.id}@unknown.invalid`
     });
-  }, [hasSchoolOrg, syncMe, user]);
+  }, [canUseWorkspace, syncMe, user]);
 
   const selectedClassId = classId || dashboard?.classes[0]?._id || "";
   const selectedDestinationId = destinationId || dashboard?.destinations[0]?._id || "";
@@ -302,7 +304,7 @@ function AdminForm({ children, onSubmit, title }: { children: React.ReactNode; o
   return <Card><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent><form className="flex flex-col gap-3" onSubmit={onSubmit}>{children}<Button type="submit">Save</Button></form></CardContent></Card>;
 }
 
-function parseClerkMemberships(memberships: unknown) {
+export function parseClerkMemberships(memberships: unknown) {
   const roster = { teachers: [] as ClerkPerson[], students: [] as ClerkStudent[] };
   if (!Array.isArray(memberships)) return roster;
   for (const membership of memberships) {
@@ -320,8 +322,13 @@ function parseClerkMemberships(memberships: unknown) {
     const lastName = stringValue(user?.lastName);
     const fullName = [firstName, lastName].filter(Boolean).join(" ");
     const displayName = stringValue(metadata.name) ?? stringValue(fullName) ?? email;
-    if (role === "teacher" || role === "org:teacher") roster.teachers.push({ clerkUserId, displayName, email });
-    if (role !== "student" && role !== "org:student") continue;
+    const rosterRole = stringValue(metadata.role)?.toLowerCase() ?? role.toLowerCase();
+    if (rosterRole === "teacher" || rosterRole === "org:teacher") {
+      roster.teachers.push({ clerkUserId, displayName, email });
+      continue;
+    }
+    // Clerk's default org:member role is Hallio's student role unless metadata opts into teacher.
+    if (rosterRole !== "student" && rosterRole !== "org:student" && rosterRole !== "member" && rosterRole !== "org:member") continue;
     const schoolStudentId = stringValue(metadata.schoolStudentId) ?? stringValue(metadata.studentId) ?? clerkUserId;
     const grade = stringValue(metadata.grade) ?? "Unknown";
     roster.students.push({ clerkUserId, displayName, email, grade, schoolStudentId });
